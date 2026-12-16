@@ -1,0 +1,331 @@
+---
+title: "Quantidade e tipo de droga na condenação por tráfico"
+subtitle: "Sentenças de primeiro grau do TJSP, novembro de 2026"
+author: "José de Jesus Filho"
+date: "2026-12-16"
+lang: pt-BR
+bibliography: referencias.bib
+csl: abnt.csl
+link-citations: true
+number-sections: true
+tbl-cap-location: top
+fig-cap-location: bottom
+execute:
+  echo: false
+  warning: false
+  message: false
+knitr:
+  opts_chunk:
+    dev: ragg_png
+    dpi: 220
+format:
+  typst:
+    output-file: relatorio.pdf
+    citeproc: true
+    template-partials:
+      - estilo/typst-template.typ
+      - estilo/typst-show.typ
+  docx:
+    output-file: relatorio.docx
+    reference-doc: estilo/referencia.docx
+    toc: false
+    filters:
+      - estilo/capa-docx.lua
+---
+
+```{r}
+#| label: setup
+library(dplyr); library(tidyr); library(ggplot2); library(knitr); library(scales)
+r <- readRDS("../data/processed/resultados.rds"); z <- readRDS("../data/processed/robustez.rds"); d <- readRDS("../data/processed/analitica.rds")
+az <- "#257de0"; la <- "#f47230"; ve <- "#00b894"; navy <- "#000080"
+theme_set(theme_minimal(base_size = 11, base_family = "Arial") + theme(panel.grid.minor = element_blank(), panel.grid.major = element_line(colour = "#e3e3ea", linewidth = .3),
+  legend.position = "bottom", legend.title = element_blank(), plot.background = element_rect(fill = "white", colour = NA), axis.title = element_text(size = 10)))
+n1 <- function(x, k = 1) formatC(x, format = "f", digits = k, big.mark = ".", decimal.mark = ",")
+pc <- function(x, k = 0) paste0(n1(100 * x, k), "%")
+ic <- function(a, b, c, k = 2) paste0(n1(a, k), " (", n1(b, k), " a ", n1(c, k), ")")
+pv <- function(p) ifelse(p < .001, "< 0,001", n1(p, 3))
+rot <- c(maconha = "Havia maconha (40 g)", lq_maconha = "Maconha: quantidade × 10", ni_maconha = "Maconha sem peso informado", cocaina = "Havia cocaína (10 g)", crack = "Havia crack (10 g)",
+  lq_coc = "Cocaína/crack: quantidade × 10", ni_coc = "Cocaína/crack sem peso informado", outra = "Havia outra droga", fracionada = "Droga fracionada", dinheiro = "Dinheiro apreendido", petrechos = "Petrechos (balança etc.)",
+  local = "Local conhecido de venda", denuncia = "Denúncia prévia", flagrante = "Prisão em flagrante", capital = "Processo da capital", pedido = "Pedido de desclassificação", policiais = "Autoria só por policiais", antecedentes = "Reincidência ou antecedentes")
+m3 <- r$inf$m3; g <- function(t, m = m3) { l <- filter(m, termo == t); ic(l$or, l$li, l$ls) }
+mt <- function(mod, k) filter(r$metr, modelo == mod, metrica == k); mi <- function(mod, k, f = n1, ...) { l <- mt(mod, k); paste0(f(l$v, ...), " (", f(l$li, ...), " a ", f(l$ls, ...), ")") }
+an <- setNames(z$desc$anot$n, z$desc$anot$desfecho); tot <- sum(an); L <- "LightGBM"; tp <- r$n[["teste_porte"]] / r$n[["teste"]]
+blo <- r$blocos; ctr <- function(q, k) filter(z$contr, g == q, droga == k)
+```
+
+# Resumo executivo {.unnumbered}
+
+Esta pesquisa examina se a quantidade e o tipo de droga apreendida estão associados à condenação por tráfico (art. 33 da Lei nº 11.343/2006), em vez da desclassificação para porte destinado a consumo pessoal (art. 28). Foram analisadas sentenças de primeiro grau do Tribunal de Justiça de São Paulo disponibilizadas em novembro de 2026. Das `r n1(tot, 0)` sentenças lidas com apoio de inteligência artificial, `r n1(r$n[["analitica"]], 0)` entram na análise principal: `r n1(r$n[["analitica"]] - r$n[["porte"]], 0)` condenações por tráfico e `r r$n[["porte"]]` desclassificações.
+
+1. **A quantidade pesa?** Sim. Quando a quantidade de cocaína ou crack se multiplica por 10, a chance de condenação por tráfico fica `r n1(filter(m3, termo == "lq_coc")$or)` vezes maior. Na maconha, `r n1(filter(m3, termo == "lq_maconha")$or)` vez. O resultado se mantém em todos os testes de robustez.
+
+2. **O tipo de droga pesa?** Depende da quantidade. Com 10 g, não há diferença detectável entre maconha, cocaína e crack. Com 100 g, a chance de condenação por tráfico é `r n1(ctr(100, "cocaina")$or)` vezes maior na cocaína e `r n1(ctr(100, "crack")$or)` vezes maior no crack do que na maconha.
+
+3. **O que mais pesa?** O pedido de desclassificação está associado a menos condenação por tráfico. Flagrante, reincidência ou maus antecedentes e local conhecido de venda estão associados a mais condenação por tráfico, mas parte desse efeito pode refletir a redação da sentença.
+
+4. **É possível prever o desfecho?** Em parte. Os modelos ordenam bem os casos (AUC de `r n1(mt("Logística", "auc")$v, 2)` na regressão logística e de `r n1(mt(L, "auc")$v, 2)` no LightGBM), mas, de cada 100 casos que o LightGBM aponta como porte, só cerca de `r n1(100 * mt(L, "precisao")$v, 0)` de fato terminaram assim.
+
+5. **A quantidade também separa condenação de absolvição?** Não há evidência disso nestes dados. Ela ajuda a distinguir tráfico de porte, não culpado de absolvido.
+
+Os resultados são exploratórios. As variáveis foram extraídas por inteligência artificial, sem revisão humana, e as desclassificações são poucas, o que torna as estimativas imprecisas.
+
+# Introdução
+
+A Lei nº 11.343/2006 trata de modo muito diferente quem trafica e quem porta droga para consumo pessoal, mas não fixa uma quantidade que separe as duas condutas. O art. 28, § 2º, manda o juiz considerar a natureza e a quantidade da substância, o local e as condições da ação, as circunstâncias sociais e pessoais, a conduta e os antecedentes do agente [@brasil2006]. Em 2024, o Supremo Tribunal Federal fixou, só para a maconha, a presunção relativa de uso pessoal até 40 g ou seis plantas fêmeas [@stf2024].
+
+A literatura mostra que o resultado dessa avaliação não é evidente. Em ocorrências de dois distritos policiais da capital paulista, de 2004 a 2009, Campos e Alvarez [-@campos2017] não encontraram associação significativa entre a quantidade ou o tipo de droga e a incriminação por tráfico em vez de uso. Na fase judicial, @semer2019 examinou 800 sentenças de oito estados e encontrou condenação de 78,40% dos réus, proporção que chegou a 85,52% em São Paulo [@jesus2022]. O Ipea documentou a imprecisão dos registros de quantidade nos processos dos tribunais estaduais [@ipea2023].
+
+## Perguntas
+
+1. A quantidade apreendida está associada à condenação por tráfico, em vez da desclassificação para porte?
+2. O tipo de droga altera essa associação, com a quantidade controlada?
+3. O efeito da quantidade varia conforme o tipo de droga?
+4. Com as informações da sentença, quão bem se consegue prever o desfecho?
+
+# Metodologia
+
+## Base de dados
+
+A base reúne julgados de primeiro grau do Banco de Sentenças (CJPG) do TJSP, dos assuntos ligados à Lei de Drogas, disponibilizados de 1º a 30 de novembro de 2026. Um modelo de linguagem leu `r n1(tot, 0)` sentenças e respondeu a um questionário sobre desfecho, drogas, quantidades, indícios de comércio e circunstâncias do processo. A unidade de análise é a sentença, pela situação do primeiro réu nomeado no dispositivo.
+
+A análise principal compara **condenação por tráfico** com **desclassificação para o art. 28**, entre as sentenças com ao menos uma droga identificada. Absolvições são tratadas em comparação separada, e os demais desfechos ficam de fora.
+
+## Variáveis
+
+As quantidades entram em escala logarítmica (base 10), porque passar de 1 g para 10 g tem significado jurídico muito diferente de passar de 1.001 g para 1.010 g. Cada coeficiente de quantidade mede, portanto, o efeito de **multiplicar a quantidade por 10**. A presença de maconha é avaliada em 40 g, marco do Tema 506, e a de cocaína ou crack, em 10 g. A base traz a soma de cocaína e crack, sem separar as duas. Quando a droga foi apreendida, mas o peso não consta, um indicador próprio registra a falta.
+
+Também entram os indícios de comércio mencionados na sentença, o flagrante, o pedido de desclassificação, a reincidência ou os maus antecedentes, a autoria provada só por policiais e a origem na capital. Nas variáveis de sim ou não, “não informado” conta como “não”.
+
+Três informações ficaram de fora de propósito: a prisão na data da sentença, a menção ao Tema 506 e a falta de informação sobre antecedentes. Elas podem ser consequência do desfecho. Quem desclassifica, por exemplo, não precisa discutir antecedentes para fixar a pena. Incluí-las melhoraria os números do modelo sem explicar a decisão (@sec-desempenho).
+
+## Análise inferencial
+
+A regressão logística estima a razão de chances de condenação por tráfico associada a cada característica, com as demais constantes. Foram estimados três modelos sucessivos: só droga; droga e circunstâncias; modelo completo. Os erros-padrão são agrupados por comarca, porque sentenças da mesma comarca tendem a se parecer. Como eventos raros podem enviesar a regressão logística [@king2001], o modelo completo foi reestimado com a correção de @firth1993.
+
+## Análise preditiva
+
+Na predição, o evento de interesse é a **desclassificação**, a classe rara. Foram comparados a regressão logística e o LightGBM, algoritmo de *boosting* que soma muitas árvores de decisão pequenas, cada uma corrigindo os erros das anteriores [@ke2017].
+
+- **Treino e teste.** A base foi dividida em treino (`r n1(r$n[["treino"]], 0)` sentenças, `r r$n[["treino_porte"]]` desclassificações) e teste (`r r$n[["teste"]]` sentenças, `r r$n[["teste_porte"]]` desclassificações), com a mesma proporção de desfechos. Sentenças do mesmo processo ficaram sempre do mesmo lado.
+- **Validação cruzada.** No treino, os dados foram divididos em cinco partes: o modelo aprende com quatro e é avaliado na quinta, em rodízio. O procedimento foi repetido dez vezes. Os hiperparâmetros do LightGBM e o limiar de decisão foram escolhidos só com o treino.
+- **Desbalanceamento.** Cada modelo foi ajustado com e sem peso maior para a classe rara, e o limiar foi escolhido para maximizar a acurácia balanceada, em vez de usar 50%.
+
+# O universo da pesquisa
+
+## Desfechos
+
+```{r}
+#| label: tbl-desfecho
+#| tbl-cap: "Desfecho das sentenças anotadas"
+tibble(Desfecho = names(an), Sentenças = n1(an, 0), `%` = n1(100 * an / tot), o = -an) |> arrange(o) |> select(-o) |> kable(align = "lrr")
+```
+
+Fonte: CJPG/TJSP, novembro de 2026. Elaboração própria.
+
+A condenação por tráfico é a regra (@tbl-desfecho). Entre as sentenças que condenaram, absolveram ou desclassificaram, `r pc(an[["Condenação por tráfico"]] / (tot - an[["Outro"]]), 1)` condenaram por tráfico, proporção próxima da encontrada por Semer para São Paulo.
+
+## Quantidade e desfecho
+
+```{r}
+#| label: fig-faixa
+#| fig-cap: "Proporção de desclassificações por faixa de quantidade, em casos com um só grupo de drogas"
+#| fig-width: 6.4
+#| fig-height: 3.4
+z$desc$faixa |> mutate(v = porte / n) |> ggplot(aes(v, forcats::fct_rev(faixa), fill = droga)) + geom_col(width = .65) + geom_text(aes(label = paste0(pc(v), " (", porte, " de ", n, ")")), hjust = -.08, size = 2.9, family = "Arial") +
+  facet_wrap(~droga) + scale_fill_manual(values = c(az, ve), guide = "none") + scale_x_continuous(labels = \(x) pc(x), limits = c(0, .32)) + labs(x = "Desclassificações sobre condenações e desclassificações", y = NULL)
+```
+
+Fonte: CJPG/TJSP, novembro de 2026. Elaboração própria.
+
+Na cocaína e no crack, a desclassificação cai de forma nítida com a quantidade e praticamente desaparece acima de 40 g (@fig-faixa). Na maconha, a queda é mais lenta e só se firma acima de 100 g. As faixas de maconha até 10 g somam só 17 casos e não permitem conclusão.
+
+Entre as `r sum(z$desc$ate40$n)` sentenças anotadas só com maconha e até 40 g, faixa em que o Tema 506 presume uso pessoal, houve `r filter(z$desc$ate40, desfecho == "Condenação por tráfico")$n` condenações por tráfico, `r filter(z$desc$ate40, desfecho == "Absolvição")$n` absolvições e `r filter(z$desc$ate40, grepl("Descl", desfecho))$n` desclassificações. A presunção é relativa: admite prova em contrário.
+
+# Quantidade e tipo de droga pesam na condenação?
+
+## A quantidade pesa, e mais na cocaína e no crack
+
+Com as demais características constantes, multiplicar por 10 a quantidade de cocaína ou crack está associado a uma razão de chances de `r g("lq_coc")` de condenação por tráfico. Na maconha, a razão é de `r g("lq_maconha")`. A diferença entre as duas é estatisticamente significativa (p = `r n1(r$h3[["p"]], 3)`).
+
+```{r}
+#| label: fig-curvas
+#| fig-cap: "Probabilidade estimada de condenação por tráfico, por quantidade e droga (faixa: intervalo de 95%)"
+#| fig-width: 6.4
+#| fig-height: 3.5
+ggplot(r$curvas, aes(g, p, colour = droga, fill = droga)) + geom_vline(xintercept = 40, linetype = 2, colour = "#77788c") + geom_ribbon(aes(ymin = li, ymax = ls), alpha = .13, colour = NA) + geom_line(linewidth = .9) +
+  annotate("text", x = 43, y = .66, label = "40 g (Tema 506)", hjust = 0, size = 2.9, family = "Arial", colour = "#585a72") + scale_x_log10(breaks = c(1, 10, 100, 1000), labels = c("1 g", "10 g", "100 g", "1 kg")) + scale_y_continuous(labels = \(x) pc(x), limits = c(.6, 1), oob = scales::squish) +
+  scale_colour_manual(values = c(`Cocaína` = az, Crack = la, Maconha = ve), aesthetics = c("colour", "fill")) + labs(x = "Quantidade apreendida (escala logarítmica)", y = "Probabilidade de tráfico")
+```
+
+Fonte: elaboração própria, modelo completo. Eixo vertical a partir de 60%.
+
+Razão de chances não é razão de probabilidades. Como a condenação por tráfico já é muito frequente, o efeito em pontos percentuais é modesto: em média, multiplicar a quantidade por 10 soma `r n1(filter(r$ame, termo == "lq_coc")$ame)` pontos na cocaína e no crack e `r n1(filter(r$ame, termo == "lq_maconha")$ame)` ponto na maconha.
+
+## O tipo de droga só faz diferença em quantidades maiores
+
+```{r}
+#| label: tbl-contraste
+#| tbl-cap: "Razão de chances de condenação por tráfico em relação à mesma quantidade de maconha"
+z$contr |> mutate(v = ic(or, li, ls), droga = recode(droga, cocaina = "Cocaína", crack = "Crack"), Quantidade = paste(g, "g")) |> select(Quantidade, droga, v) |> pivot_wider(names_from = droga, values_from = v) |> kable(align = "lrr")
+```
+
+Fonte: elaboração própria, modelo completo. Entre parênteses, intervalo de 95%.
+
+Com 5 ou 10 g, as três drogas não se distinguem (@tbl-contraste). A partir de 100 g, cocaína e crack estão associados a mais condenação por tráfico do que a mesma quantidade de maconha. Com 40 g, a diferença aponta na mesma direção, mas os intervalos ainda incluem o 1.
+
+## As demais características
+
+```{r}
+#| label: fig-forest
+#| fig-cap: "Razão de chances de condenação por tráfico, modelo completo (barras: intervalo de 95%)"
+#| fig-width: 6.4
+#| fig-height: 4.6
+m3 |> filter(!termo %in% c("(Intercept)", "ni_maconha", "ni_coc")) |> mutate(s = case_when(li > 1 ~ "Mais tráfico", ls < 1 ~ "Mais porte", TRUE ~ "Sem associação clara"), n = reorder(rot[termo], or)) |>
+  ggplot(aes(or, n, colour = s)) + geom_vline(xintercept = 1, colour = "#333") + geom_linerange(aes(xmin = li, xmax = ls), linewidth = .7) + geom_point(size = 2.4) + scale_x_log10(breaks = c(.2, .5, 1, 2, 5), labels = \(x) gsub(".", ",", x, fixed = TRUE)) +
+  scale_colour_manual(values = c(`Mais tráfico` = az, `Mais porte` = la, `Sem associação clara` = "#77788c")) + labs(x = "Razão de chances (escala logarítmica)", y = NULL)
+```
+
+Fonte: elaboração própria.
+
+- **Pedido de desclassificação**, `r g("pedido")`: é a característica mais associada à desclassificação. Não se pode concluir que o pedido a provoca, porque a defesa pode formulá-lo mais nos casos que já parecem porte.
+- **Prisão em flagrante**, `r g("flagrante")`, e **reincidência ou maus antecedentes**, `r g("antecedentes")`: associados a mais condenação por tráfico. São os resultados que pedem mais cautela, porque a informação falta com mais frequência justamente nas desclassificações.
+- **Local conhecido de venda**, `r g("local")`: associado a mais condenação por tráfico.
+- **Droga fracionada, dinheiro, petrechos e denúncia prévia**: sem associação clara, com as demais características constantes. O fracionamento aparece em `r pc(z$media[["fracionada"]])` dos casos, o que deixa pouca variação para medir seu efeito.
+
+## Robustez
+
+```{r}
+#| label: tbl-robustez
+#| tbl-cap: "Razão de chances ao multiplicar a quantidade por 10, em diferentes recortes"
+z$rob |> mutate(v = ic(or, li, ls), termo = recode(termo, lq_maconha = "Maconha", lq_coc = "Cocaína/crack")) |> select(Recorte = cenario, Casos = n, Porte = porte, termo, v) |> pivot_wider(names_from = termo, values_from = v) |> mutate(Casos = n1(Casos, 0)) |> kable(align = "lrrrr")
+```
+
+Fonte: elaboração própria. Entre parênteses, intervalo de 95%.
+
+As estimativas mudam pouco entre os recortes (@tbl-robustez), inclusive sem as variáveis mais sujeitas à redação da sentença. A correção de Firth leva às mesmas conclusões: `r with(filter(r$firth, termo == "lq_coc"), ic(or, li, ls))` na cocaína e no crack e `r with(filter(r$firth, termo == "lq_maconha"), ic(or, li, ls))` na maconha.
+
+## Condenação ou absolvição
+
+Na comparação entre condenação por tráfico e absolvição (`r r$n[["absolv"]]` casos), a quantidade não mostra associação clara: `r g("lq_coc", r$inf$absolv)` na cocaína e no crack e `r g("lq_maconha", r$inf$absolv)` na maconha. Pesam mais o flagrante, `r g("flagrante", r$inf$absolv)`, e o fracionamento, `r g("fracionada", r$inf$absolv)`. Isso é coerente com a função jurídica de cada elemento: a quantidade informa a destinação da droga, enquanto a absolvição costuma depender da prova da autoria e da validade da prova.
+
+# É possível prever o desfecho? {#sec-desempenho}
+
+## Desempenho dos modelos
+
+```{r}
+#| label: tbl-metricas
+#| tbl-cap: "Desempenho na predição da desclassificação"
+ms <- c("Logística", "LightGBM", "Logística com pesos", "LightGBM com pesos")
+r$metr |> filter(metrica %in% c("auc", "ap", "sensibilidade", "especificidade", "precisao", "brier")) |> select(modelo, metrica, v) |> pivot_wider(names_from = metrica, values_from = v) |> left_join(r$cv, by = "modelo") |> slice(match(ms, modelo)) |>
+  transmute(Modelo = modelo, `AUC (validação cruzada)` = paste0(n1(auc_m, 2), " ± ", n1(auc_dp, 2)), `AUC (teste)` = n1(auc, 2), `Precisão média` = n1(ap, 2), Sensib. = pc(sensibilidade), Especif. = pc(especificidade), Precisão = pc(precisao), Brier = n1(brier, 3)) |> kable(align = "lrrrrrrr")
+```
+
+Fonte: elaboração própria. Salvo a validação cruzada (média ± desvio-padrão, no treino), os valores são do conjunto de teste.
+
+Os dois modelos têm desempenho equivalente (@tbl-metricas). A diferença de AUC no teste não é estatisticamente significativa pelo teste de DeLong, DeLong e Clarke-Pearson [-@delong1988] (p = `r n1(r$delong, 2)`). Dar peso maior à classe rara não melhorou a ordenação dos casos e piorou as probabilidades, como mostra o Brier maior. Como a regressão logística prevê tão bem quanto o LightGBM e é mais fácil de explicar, é dela que saem as probabilidades apresentadas neste relatório.
+
+```{r}
+#| label: fig-roc
+#| fig-cap: "Curva ROC no conjunto de teste"
+#| fig-width: 5
+#| fig-height: 4.6
+r$rocs |> filter(modelo %in% c("Logística", "LightGBM")) |> arrange(modelo, fpr, tpr) |> mutate(m = paste0(modelo, ": AUC ", n1(sapply(modelo, \(x) mt(x, "auc")$v), 2))) |>
+  ggplot(aes(fpr, tpr, colour = m)) + geom_abline(linetype = 2, colour = "#77788c") + geom_path(linewidth = .9) + annotate("text", x = .62, y = .55, label = "sorteio", angle = 45, size = 3, colour = "#585a72", family = "Arial") +
+  scale_colour_manual(values = c(az, la)) + scale_x_continuous(labels = \(x) pc(x)) + scale_y_continuous(labels = \(x) pc(x)) + coord_equal() + labs(x = "Tráfico apontado por engano como porte\n(1 − especificidade)", y = "Porte encontrado (sensibilidade)")
+```
+
+Fonte: elaboração própria.
+
+A curva ROC mostra a troca entre encontrar mais casos de porte e apontar por engano mais casos de tráfico [@fawcett2006]. Quanto mais ela se aproxima do canto superior esquerdo, melhor (@fig-roc).
+
+## Como ler as métricas
+
+Os valores da @tbl-explica são do LightGBM, no limiar escolhido no treino: o modelo aponta porte quando o risco estimado passa de `r pc(filter(r$lim, modelo == L)$limiar, 1)`.
+
+```{r}
+#| label: tbl-explica
+#| tbl-cap: "O que cada métrica significa e quanto vale no teste"
+#| tbl-colwidths: [22, 22, 56]
+tribble(~`Métrica`, ~`Valor (95%)`, ~`Como interpretar`,
+  "AUC", mi(L, "auc", n1, 2), "Probabilidade de o modelo dar risco de porte maior a um caso de porte do que a um de tráfico, ambos sorteados. 0,5 equivale a sorteio; 1, a separação perfeita.",
+  "Precisão média", mi(L, "ap", n1, 2), paste0("Resume a precisão em todos os limiares. Um sorteio alcançaria ", n1(tp, 2), ", a proporção de porte no teste."),
+  "Sensibilidade", mi(L, "sensibilidade", pc), "De todos os casos de porte, quantos o modelo encontrou.",
+  "Especificidade", mi(L, "especificidade", pc), "De todos os casos de tráfico, quantos reconheceu como tráfico.",
+  "Precisão", mi(L, "precisao", pc), "De todos os casos apontados como porte, quantos eram mesmo.",
+  "F1", mi(L, "f1", n1, 2), "Equilíbrio entre precisão e sensibilidade; só é alto quando as duas são altas.",
+  "Acurácia", mi(L, "acuracia", pc), paste0("Total de acertos. Engana em base desbalanceada: dizer sempre “tráfico” acertaria ", pc(1 - tp), "."),
+  "Acurácia balanceada", mi(L, "balanceada", pc), "Média de sensibilidade e especificidade; 50% equivale a sorteio.",
+  "MCC", mi(L, "mcc", n1, 2), "Correlação entre previsto e real, de −1 a 1; 0 equivale a sorteio.",
+  "Brier", mi(L, "brier", n1, 3), paste0("Erro quadrático médio das probabilidades; quanto menor, melhor. Prever sempre a proporção de porte daria ", n1(tp * (1 - tp), 3), ".")) |> kable(align = "lll")
+```
+
+Fonte: elaboração própria. Intervalos obtidos por reamostragem (bootstrap), com 2.000 repetições.
+
+```{r}
+#| label: tbl-confusao
+#| tbl-cap: "Matriz de confusão do LightGBM no conjunto de teste"
+k <- function(x) n1(mt(L, x)$v, 0)
+tibble(`Desfecho real` = c("Porte", "Tráfico"), `Apontado como porte` = c(k("tp"), k("fp")), `Apontado como tráfico` = c(k("fn"), k("tn"))) |> kable(align = "lrr")
+```
+
+Fonte: elaboração própria.
+
+O modelo encontrou `r k("tp")` dos `r r$n[["teste_porte"]]` casos de porte, mas também apontou como porte `r k("fp")` casos de tráfico (@tbl-confusao). É o efeito do desbalanceamento: como há cerca de 20 casos de tráfico para cada um de porte, uma fração pequena de erros entre os primeiros já supera os acertos entre os segundos. Por isso a precisão informa mais do que a curva ROC em bases assim [@saito2015].
+
+O limiar de 50% ilustra a armadilha. Com ele, o LightGBM teria acurácia de `r pc(filter(r$met50, modelo == L, metrica == "acuracia")$v)` e não encontraria nenhum caso de porte.
+
+## A participação de cada variável
+
+```{r}
+#| label: fig-perm
+#| fig-cap: "Queda na AUC quando cada informação é embaralhada (média de 50 avaliações fora da amostra)"
+#| fig-width: 6.4
+#| fig-height: 4.3
+r$perm |> mutate(v = reorder(variavel, ifelse(modelo == L, queda, 0), sum), queda = pmax(queda, 0)) |> ggplot(aes(queda, v, fill = factor(modelo, c("Logística", "LightGBM")))) + geom_col(position = position_dodge(.75), width = .68) +
+  scale_fill_manual(values = c(LightGBM = az, `Logística` = la), breaks = c("LightGBM", "Logística")) + scale_x_continuous(labels = \(x) n1(x, 2)) + labs(x = "Queda na AUC", y = NULL)
+```
+
+Fonte: elaboração própria.
+
+Para medir a participação de cada informação, seus valores são embaralhados entre os casos, e mede-se quanto a AUC cai. A quantidade de cocaína e crack é, de longe, a informação de que os modelos mais dependem (@fig-perm). Em seguida vêm o pedido de desclassificação e, conforme o modelo, o tipo de droga ou a quantidade de maconha.
+
+```{r}
+#| label: tbl-blocos
+#| tbl-cap: "AUC em validação cruzada conforme as informações incluídas"
+blo |> transmute(`Informações incluídas` = c("Só droga (tipo e quantidade)", "Droga e circunstâncias", "Modelo completo", "Completo, sem flagrante e antecedentes", "Completo, com variáveis possivelmente contaminadas"), `Logística` = paste0(n1(logistica_m, 2), " ± ", n1(logistica_dp, 2)), LightGBM = paste0(n1(lightgbm_m, 2), " ± ", n1(lightgbm_dp, 2))) |> kable(align = "lrr")
+```
+
+Fonte: elaboração própria. Média ± desvio-padrão em 50 avaliações, com toda a base analítica.
+
+Sozinhos, tipo e quantidade já levam a AUC a `r n1(blo$logistica_m[1], 2)` na regressão logística, perto dos `r n1(blo$logistica_m[3], 2)` do modelo completo (@tbl-blocos). Com as informações que podem ser consequência do desfecho, a AUC subiria para `r n1(blo$logistica_m[5], 2)`, ganho que não deve ser lido como capacidade real de previsão.
+
+# Limitações
+
+1. **Anotação sem revisão humana.** As variáveis foram extraídas por um modelo de linguagem. Antes de qualquer uso conclusivo, é preciso conferir a amostra aleatória de 40 julgados que acompanha a base.
+2. **Poucas desclassificações.** São `r r$n[["porte"]]` na análise e `r r$n[["teste_porte"]]` no teste. Os intervalos são largos, e efeitos menores podem ter passado despercebidos.
+3. **A sentença é escrita depois da decisão.** O juiz pode mencionar mais indícios quando condena. As associações com indícios, flagrante e antecedentes podem refletir a fundamentação, e não o fato.
+4. **Seleção.** A base reúne só casos que chegaram à sentença. O que a polícia registrou desde o início como porte raramente aparece aqui.
+5. **Variáveis ausentes.** Raça, renda e circunstâncias da abordagem, relevantes na literatura, não estão na base.
+6. **Alcance.** Trata-se de um mês, um tribunal e a primeira instância. Os modelos descrevem padrões agregados e não servem para orientar decisões em processos concretos.
+
+# Conclusão
+
+Nas sentenças analisadas, a quantidade está associada à condenação por tráfico, e o tipo de droga muda a força dessa associação. O mesmo aumento proporcional pesa mais na cocaína e no crack do que na maconha. Em quantidades pequenas, o tipo não faz diferença detectável; em quantidades maiores, faz.
+
+A quantidade, porém, não decide sozinha. Mesmo nas menores faixas, a maior parte dos casos termina em condenação por tráfico, e os modelos erram com frequência ao apontar quais serão desclassificados. Os próximos passos são a conferência humana da amostra e a ampliação do período, para reduzir a incerteza sobre as desclassificações.
+
+# Referências {.unnumbered}
+
+::: {#refs}
+:::
+
+# Apêndice: modelos de regressão {.unnumbered}
+
+```{r}
+#| label: tbl-modelos
+#| tbl-cap: "Razões de chances de condenação por tráfico nos três modelos (intervalo de 95%)"
+f <- function(m, n) m |> filter(termo != "(Intercept)") |> transmute(termo, "{n}" := paste0(n1(or, 2), " (", n1(li, 2), " a ", n1(ls, 2), ")", ifelse(p < .05, "*", "")))
+f(m3, "Completo") |> left_join(f(r$inf$m1, "Só droga"), by = "termo") |> left_join(f(r$inf$m2, "Droga e circunstâncias"), by = "termo") |> transmute(Variável = rot[termo], `Só droga`, `Droga e circunstâncias`, Completo) |> mutate(across(everything(), \(x) coalesce(x, "–"))) |> kable(align = "lrrr")
+```
+
+Fonte: elaboração própria. \* p < 0,05. Erros-padrão agrupados por comarca. N = `r n1(r$n[["analitica"]], 0)`.

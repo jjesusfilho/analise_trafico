@@ -1,0 +1,191 @@
+---
+title: "Tráfico ou porte no TJSP"
+output:
+  flexdashboard::flex_dashboard:
+    orientation: rows
+    vertical_layout: scroll
+    theme: cosmo
+runtime: shiny
+---
+
+```{r setup, include=FALSE}
+# Para abrir: rmarkdown::run("painel/index.Rmd")
+library(flexdashboard); library(shiny); library(dplyr); library(tidyr); library(echarts4r); library(lightgbm)
+base <- readRDS("base_painel.rds"); res <- readRDS("resultados.rds"); ml <- readRDS("modelo_logistico.rds")
+gbm <- lgb.load("modelo_lightgbm.txt")
+vars_gbm <- strsplit(sub("feature_names=", "", grep("^feature_names=", readLines("modelo_lightgbm.txt", n = 30), value = TRUE)), " ")[[1]]
+cores <- c(azul = "#257de0", laranja = "#f47230", verde = "#00b894")
+simnao <- c("não" = 0, "sim" = 1)
+rot <- c(outra = "Outra droga", fracionada = "Droga fracionada", dinheiro = "Dinheiro apreendido", petrechos = "Petrechos (balança etc.)",
+         local = "Local conhecido de venda", denuncia = "Denúncia prévia", flagrante = "Prisão em flagrante",
+         pedido = "Pedido de desclassificação", policiais = "Autoria só por policiais", antecedentes = "Reincidência ou antecedentes", capital = "Processo da capital")
+num <- function(x, d = 1) formatC(x, format = "f", digits = d, big.mark = ".", decimal.mark = ",")
+lista <- function(x) if (length(x) < 2) paste(x, collapse = "") else paste(paste(head(x, -1), collapse = ", "), "e", tail(x, 1))
+```
+
+```{css, echo=FALSE}
+.navbar, .navbar-inverse { background-color: #2780e3; border-color: #1967be; }
+.section.sidebar, .sidebar { background-color: #e1e8f4 !important; }
+#predizer { background: #000; color: #fff; font-weight: 600; }
+```
+
+Análise preditiva {#preditiva}
+=======================================================================
+
+Inputs {.sidebar data-width=250}
+-----------------------------------------------------------------------
+
+```{r}
+selectInput("modelo", "Modelo:", c("Regressão logística" = "log", "LightGBM" = "lgb"))
+numericInput("gm", "Maconha (g):", 12, min = 0)
+selectInput("tc", "Cocaína ou crack:", c("nenhum dos dois" = 0, "cocaína" = 1, "crack" = 2, "cocaína e crack" = 3))
+conditionalPanel("input.tc != '0'", numericInput("gc", "Cocaína e crack, somados (g):", 10, min = 0))
+tagList(lapply(names(rot), function(k) selectInput(k, paste0(rot[[k]], ":"), simnao, selected = as.integer(k %in% c("fracionada", "flagrante", "pedido")))))
+actionButton("predizer", "Predizer")
+```
+
+```{r}
+caso <- eventReactive(input$predizer, {
+  pos <- function(x) if (is.null(x) || is.na(x)) 0 else max(0, x)
+  gm <- pos(input$gm); tc <- as.integer(input$tc); gc <- if (tc > 0) pos(input$gc) else 0
+  bin <- sapply(names(rot), function(k) as.integer(input[[k]]))
+  validate(need(gm > 0 || tc > 0 || bin[["outra"]] == 1, "Informe ao menos uma droga."))
+  x <- c("(Intercept)" = 1, maconha = +(gm > 0), lq_maconha = if (gm > 0) log10(max(gm, .1) / 40) else 0, ni_maconha = 0,
+         cocaina = +(tc %in% c(1, 3)), crack = +(tc %in% 2:3), lq_coc = if (gc > 0) log10(max(gc, .1) / 10) else 0, ni_coc = +(tc > 0 && gc == 0), bin)
+  x <- x[names(ml$coef)]
+  if (input$modelo == "log") {
+    e <- sum(x * ml$coef); s <- sqrt(drop(t(x) %*% ml$V %*% x)); p <- plogis(e); ic <- plogis(e + c(-1.96, 1.96) * s)
+  } else {
+    z <- c(x, g_maconha = if (gm > 0) gm else NA, g_coc = if (gc > 0) gc else NA)
+    p <- 1 - predict(gbm, matrix(z[vars_gbm], 1, dimnames = list(NULL, vars_gbm))); ic <- NULL
+  }
+  dr <- c(if (gm > 0) paste(num(gm, 0), "g de maconha"), if (tc > 0) paste0(if (gc > 0) paste(num(gc, 0), "g de "), c("cocaína", "crack", "cocaína e crack")[tc]), if (bin[["outra"]]) "outra droga")
+  ci <- tolower(rot[names(rot) != "outra" & bin == 1])
+  list(p = p, ic = ic, x = x, frase = paste0("Probabilidade de condenação por tráfico, em vez de desclassificação para porte,\ncom ", lista(dr), if (length(ci)) paste0(",\nhavendo ", lista(ci))))
+}, ignoreNULL = FALSE)
+```
+
+Row {data-height=480}
+-----------------------------------------------------------------------
+
+### Probabilidade estimada
+
+```{r}
+renderEcharts4r({
+  k <- caso()
+  e_charts() |> e_gauge(round(100 * k$p), "Porcento", startAngle = 225, endAngle = -45, center = c("50%", "62%"), radius = "72%",
+    axisLine = list(lineStyle = list(width = 10)), itemStyle = list(color = "#4169e1"), detail = list(formatter = "{value}", fontSize = 34, fontWeight = "bold", offsetCenter = c(0, "48%")), title = list(offsetCenter = c(0, "26%"))) |>
+    e_title(k$frase, left = "center", textStyle = list(fontSize = 15, lineHeight = 20))
+})
+```
+
+Row {data-height=70}
+-----------------------------------------------------------------------
+
+### Incerteza
+
+```{r}
+renderText({
+  k <- caso()
+  paste0(if (is.null(k$ic)) "O LightGBM não fornece intervalo de confiança direto. " else paste0("Intervalo de 95%: ", num(100 * k$ic[1]), "% a ", num(100 * k$ic[2]), "%. "),
+    "A absolvição fica fora da conta. O painel descreve o padrão das sentenças; não serve para orientar decisões em processos reais.")
+})
+```
+
+Row {data-height=380}
+-----------------------------------------------------------------------
+
+### O que move este caso, em relação ao caso médio (regressão logística, em log-chance)
+
+```{r}
+renderEcharts4r({
+  x <- caso()$x; v <- names(ml$coef)[-1]; g <- c(rot)[v]
+  g[v %in% c("maconha", "lq_maconha", "ni_maconha")] <- "Maconha: tipo e quantidade"; g[v %in% c("cocaina", "crack", "lq_coc", "ni_coc")] <- "Cocaína/crack: tipo e quantidade"
+  tibble(nome = g, c = ml$coef[v] * (x[v] - res$media[v])) |> summarise(c = round(sum(c), 2), .by = nome) |> arrange(abs(c)) |>
+    mutate(trafico = if_else(c > 0, c, NA), porte = if_else(c <= 0, c, NA)) |>
+    e_charts(nome) |> e_bar(trafico, name = "Empurra para tráfico", stack = "a", color = cores[["azul"]]) |> e_bar(porte, name = "Empurra para porte", stack = "a", color = cores[["laranja"]]) |>
+    e_flip_coords() |> e_grid(left = 220) |> e_tooltip()
+})
+```
+
+Análise descritiva {#descritiva}
+=======================================================================
+
+Filtros {.sidebar data-width=250}
+-----------------------------------------------------------------------
+
+```{r}
+selectInput("f_droga", "Droga apreendida:", c("todas" = "todas", "maconha" = "maconha", "cocaína" = "cocaina", "crack" = "crack", "outra" = "outra"))
+selectInput("f_capital", "Origem:", c("todo o estado" = "t", "capital" = "1", "demais comarcas" = "0"))
+selectInput("f_ant", "Reincidência ou antecedentes:", c("todos" = "t", "reconhecidos" = "1", "não reconhecidos ou não informados" = "0"))
+filtrada <- reactive({
+  b <- base
+  if (input$f_droga != "todas") b <- b[b[[input$f_droga]] == 1, ]
+  if (input$f_capital != "t") b <- filter(b, capital == as.integer(input$f_capital))
+  if (input$f_ant != "t") b <- filter(b, antecedentes == as.integer(input$f_ant))
+  validate(need(nrow(b) > 0, "Nenhuma sentença com esses filtros.")); b
+})
+```
+
+Row {data-height=400}
+-----------------------------------------------------------------------
+
+### Desfecho
+
+```{r}
+renderEcharts4r(filtrada() |> count(desfecho) |> arrange(n) |> e_charts(desfecho) |> e_bar(n, name = "Sentenças", color = cores[["azul"]], label = list(show = TRUE, position = "right")) |>
+  e_flip_coords() |> e_legend(FALSE) |> e_grid(left = 210) |> e_tooltip())
+```
+
+### Indícios mencionados na sentença (% dos casos)
+
+```{r}
+renderEcharts4r(filtrada() |> summarise(across(c(fracionada, dinheiro, petrechos, local, denuncia), \(x) round(100 * mean(x), 1))) |> pivot_longer(everything()) |> mutate(name = rot[name]) |> arrange(value) |>
+  e_charts(name) |> e_bar(value, name = "%", color = cores[["azul"]], label = list(show = TRUE, position = "right")) |> e_flip_coords() |> e_legend(FALSE) |> e_grid(left = 190) |> e_tooltip())
+```
+
+Row {data-height=400}
+-----------------------------------------------------------------------
+
+### Desclassificação para porte, por quantidade (% de condenações + desclassificações)
+
+```{r}
+renderEcharts4r({
+  f <- c("até 5 g", "5 a 10 g", "10 a 40 g", "40 a 100 g", "100 g a 1 kg", "mais de 1 kg"); q <- c(0, 5, 10, 40, 100, 1000, Inf)
+  b <- filtrada() |> filter(desfecho %in% c("Condenação por tráfico", "Desclassificação para o art. 28")) |> mutate(d = desfecho != "Condenação por tráfico")
+  t <- function(v) b |> filter(!is.na(.data[[v]])) |> group_by(faixa = cut(.data[[v]], q, f)) |> summarise(v = round(100 * mean(d), 1))
+  tibble(faixa = f) |> left_join(t("g_maconha") |> rename(maconha = v), by = "faixa") |> left_join(t("g_coc") |> rename(coc = v), by = "faixa") |>
+    e_charts(faixa) |> e_bar(maconha, name = "Maconha", color = cores[["verde"]]) |> e_bar(coc, name = "Cocaína e crack", color = cores[["azul"]]) |> e_tooltip(trigger = "axis")
+})
+```
+
+Desempenho do modelo {#desempenho}
+=======================================================================
+
+Row {data-height=460}
+-----------------------------------------------------------------------
+
+### Curva ROC no conjunto de teste (evento: desclassificação)
+
+```{r}
+res$rocs |> filter(modelo %in% c("Logística", "LightGBM")) |> arrange(fpr, tpr) |> group_by(modelo) |> e_charts(fpr) |> e_line(tpr, symbol = "none") |>
+  e_color(c(cores[["azul"]], cores[["laranja"]])) |> e_x_axis(name = "1 − especificidade", nameLocation = "center", nameGap = 28, min = 0, max = 1) |> e_y_axis(name = "Sensibilidade", min = 0, max = 1) |> e_tooltip(trigger = "item")
+```
+
+### Quanto cada informação ajuda a prever (queda na AUC)
+
+```{r}
+res$perm |> select(modelo, variavel, queda) |> mutate(queda = round(queda, 3)) |> pivot_wider(names_from = modelo, values_from = queda) |> arrange(LightGBM) |>
+  e_charts(variavel) |> e_bar(LightGBM, color = cores[["azul"]]) |> e_bar(`Logística`, color = cores[["laranja"]]) |> e_flip_coords() |> e_grid(left = 200) |> e_tooltip()
+```
+
+Row
+-----------------------------------------------------------------------
+
+### Métricas no conjunto de teste, no limiar escolhido por validação cruzada no treino
+
+```{r}
+nomes <- c(auc = "AUC", ap = "Precisão média", sensibilidade = "Sensibilidade", especificidade = "Especificidade", precisao = "Precisão", f1 = "F1", acuracia = "Acurácia", balanceada = "Acurácia balanceada", mcc = "MCC", brier = "Brier")
+res$metr |> filter(metrica %in% names(nomes)) |> transmute(`Métrica` = factor(nomes[metrica], nomes), modelo, v = paste0(num(v, 2), " (", num(li, 2), " a ", num(ls, 2), ")")) |>
+  pivot_wider(names_from = modelo, values_from = v) |> arrange(`Métrica`) |> knitr::kable()
+```

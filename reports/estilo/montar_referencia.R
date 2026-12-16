@@ -1,0 +1,47 @@
+# Gera estilo/referencia.docx (estilos do Word) e estilo/capa.png. Uso, em reports/: Rscript estilo/montar_referencia.R
+library(xml2)
+ferr <- file.path(Sys.getenv("LOCALAPPDATA"), "Programs/Positron/resources/app/quarto/bin/tools")
+pandoc <- file.path(ferr, "pandoc.exe"); typst <- file.path(ferr, "x86_64/typst.exe")
+meta <- rmarkdown::yaml_front_matter("relatorio.qmd")
+writeLines(c('#import "capa.typ": capa', sprintf('#capa(titulo: "%s", subtitulo: "%s", autor: "%s")', meta$title, meta$subtitle, meta$author)), "estilo/_capa.typ", useBytes = TRUE)
+system2(typst, c("compile", "--ppi", "170", "estilo/_capa.typ", "estilo/capa.png")); unlink("estilo/_capa.typ")
+system2(pandoc, c("-o", "estilo/base.docx", "--print-default-data-file", "reference.docx"))
+d <- tempfile(); dir.create(d); unzip("estilo/base.docx", exdir = d)
+f <- file.path(d, "word/styles.xml"); x <- read_xml(f); ns <- xml_ns(x)
+est <- function(id, nome, rpr, ppr = "", base = NULL) {
+  e <- xml_find_first(x, sprintf("//w:style[@w:styleId='%s']", id), ns)
+  bas <- if (is.null(base)) "" else sprintf('<w:basedOn w:val="%s"/>', base)
+  novo <- read_xml(sprintf('<w:style xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" w:type="paragraph" %s w:styleId="%s"><w:name w:val="%s"/>%s<w:qFormat/><w:pPr>%s</w:pPr><w:rPr>%s</w:rPr></w:style>',
+    if (is.na(e)) 'w:customStyle="1"' else if (id == "Normal") 'w:default="1"' else "", id, nome, bas, ppr, rpr))
+  invisible(if (is.na(e)) xml_add_child(x, novo) else xml_replace(e, novo))
+}
+fo <- function(n, tam, cor = "000000", neg = FALSE) sprintf('<w:rFonts w:ascii="%s" w:hAnsi="%s" w:cs="%s" w:eastAsia="%s"/>%s<w:color w:val="%s"/><w:sz w:val="%d"/><w:szCs w:val="%d"/>', n, n, n, n, if (neg) "<w:b/><w:bCs/>" else "", cor, 2 * tam, 2 * tam)
+fio <- '<w:pBdr><w:bottom w:val="single" w:sz="12" w:space="8" w:color="F5C518"/></w:pBdr>'
+esp <- function(a, d, l = 360) sprintf('<w:spacing w:before="%d" w:after="%d" w:line="%d" w:lineRule="auto"/>', a, d, l)
+est("Normal", "Normal", fo("Arial", 12), esp(0, 160))
+est("BodyText", "Body Text", "", paste0(esp(0, 160), '<w:jc w:val="both"/>'), "Normal")
+est("FirstParagraph", "First Paragraph", "", "", "BodyText")
+est("Compact", "Compact", fo("Arial", 9), paste0(esp(20, 20, 240), '<w:jc w:val="left"/>'), "Normal")
+est("Heading1", "heading 1", fo("Verdana", 16, "000080", TRUE), paste0('<w:keepNext/><w:pageBreakBefore/>', fio, esp(0, 360, 264), '<w:outlineLvl w:val="0"/>'), "Normal")
+est("Heading2", "heading 2", fo("Verdana", 12, "000080", TRUE), paste0('<w:keepNext/>', esp(320, 160, 264), '<w:outlineLvl w:val="1"/>'), "Normal")
+est("TituloLista", "Titulo Lista", fo("Verdana", 16, "000080", TRUE), paste0(fio, esp(0, 360, 264)), "Normal")
+est("Fonte", "Fonte", fo("Arial", 10), esp(60, 240, 252), "Normal")
+est("TableCaption", "Table Caption", fo("Arial", 10), paste0('<w:keepNext/>', esp(200, 80, 252), '<w:jc w:val="center"/>'), "Normal")
+est("ImageCaption", "Image Caption", fo("Arial", 10), paste0('<w:keepNext/>', esp(40, 80, 252), '<w:jc w:val="center"/>'), "Normal")
+est("Bibliography", "Bibliography", "", paste0(esp(0, 240, 240), '<w:jc w:val="left"/>'), "Normal")
+est("TOC1", "toc 1", "<w:b/>", '<w:tabs><w:tab w:val="right" w:leader="dot" w:pos="9061"/></w:tabs><w:spacing w:before="80" w:after="40" w:line="264" w:lineRule="auto"/>', "Normal")
+est("TOC2", "toc 2", "", '<w:tabs><w:tab w:val="right" w:leader="dot" w:pos="9061"/></w:tabs><w:spacing w:before="0" w:after="20" w:line="264" w:lineRule="auto"/><w:ind w:left="360"/>', "Normal")
+write_xml(x, f)
+# Página: A4, margens ABNT e numeração central no rodapé
+g <- file.path(d, "word/document.xml"); t <- readChar(g, file.size(g), useBytes = TRUE)
+rod <- '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:ftr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> PAGE </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>1</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p></w:ftr>'
+writeLines(rod, file.path(d, "word/rodape.xml"), useBytes = TRUE)
+h <- file.path(d, "word/_rels/document.xml.rels"); v <- paste(readLines(h, warn = FALSE), collapse = "")
+writeLines(sub("</Relationships>", '<Relationship Id="rIdRodape" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="rodape.xml"/></Relationships>', v, fixed = TRUE), h, useBytes = TRUE)
+k <- file.path(d, "[Content_Types].xml"); v <- paste(readLines(k, warn = FALSE), collapse = "")
+writeLines(sub("</Types>", '<Override PartName="/word/rodape.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/></Types>', v, fixed = TRUE), k, useBytes = TRUE)
+sec <- '<w:sectPr><w:footerReference xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" w:type="default" r:id="rIdRodape"/><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1701" w:right="1134" w:bottom="1134" w:left="1701" w:header="709" w:footer="567" w:gutter="0"/></w:sectPr>'
+t <- gsub("(?s)<w:sectPr.*?</w:sectPr>|<w:sectPr[^>]*/>", "", t, perl = TRUE); t <- sub("</w:body>", paste0(sec, "</w:body>"), t, fixed = TRUE)
+writeChar(t, g, eos = NULL, useBytes = TRUE)
+saida <- normalizePath("estilo/referencia.docx", mustWork = FALSE); unlink(c(saida, "estilo/base.docx"))
+zip::zip(saida, list.files(d, recursive = TRUE, all.files = TRUE), root = d)

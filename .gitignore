@@ -1,0 +1,58 @@
+# Variáveis de ambiente / segredos
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+credentials*.json
+service-account*.json
+
+# Dados
+data/raw/
+data/processed/
+*.csv
+*.parquet
+*.xlsx
+*.xls
+*.db
+*.sqlite
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+env/
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.ipynb_checkpoints/
+
+# R
+.Rhistory
+.RData
+.Rproj.user/
+renv/library/
+
+# Quarto / relatórios gerados
+_freeze/
+*_files/
+.quarto/
+
+# IDE / sistema
+.vscode/
+.positron/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Claude Code (configurações locais)
+.claude/settings.local.json
+
+# Logs
+*.log
+
+# Capturas de rede (contêm cookies de sessão)
+*.har
