@@ -79,16 +79,17 @@ renderEcharts4r({
 })
 ```
 
-Row {data-height=70}
+Row {data-height=130}
 -----------------------------------------------------------------------
 
-### Incerteza
+### Incerteza e cautela
 
 ```{r}
 renderText({
   k <- caso()
   paste0(if (is.null(k$ic)) "O LightGBM não fornece intervalo de confiança direto. " else paste0("Intervalo de 95%: ", num(100 * k$ic[1]), "% a ", num(100 * k$ic[2]), "%. "),
-    "A absolvição fica fora da conta. O painel descreve o padrão das sentenças; não serve para orientar decisões em processos reais.")
+    "A absolvição fica fora da conta. O painel descreve o padrão das sentenças; não serve para orientar decisões em processos reais. ",
+    "Não leia antecedentes e flagrante como fatores de condenação: a informação falta muito mais nas desclassificações. Só com as sentenças que informam o dado, o efeito dos antecedentes praticamente desaparece e o do flagrante fica inconclusivo.")
 })
 ```
 

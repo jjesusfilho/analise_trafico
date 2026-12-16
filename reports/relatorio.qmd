@@ -50,6 +50,7 @@ rot <- c(maconha = "Havia maconha (40 g)", lq_maconha = "Maconha: quantidade × 
 m3 <- r$inf$m3; g <- function(t, m = m3) { l <- filter(m, termo == t); ic(l$or, l$li, l$ls) }
 mt <- function(mod, k) filter(r$metr, modelo == mod, metrica == k); mi <- function(mod, k, f = n1, ...) { l <- mt(mod, k); paste0(f(l$v, ...), " (", f(l$li, ...), " a ", f(l$ls, ...), ")") }
 an <- setNames(z$desc$anot$n, z$desc$anot$desfecho); tot <- sum(an); L <- "LightGBM"; tp <- r$n[["teste_porte"]] / r$n[["teste"]]
+inf <- function(b, t) { l <- filter(z$informado, base == b, termo == t); ic(l$or, l$li, l$ls) }; fa <- function(y, v) pc(filter(z$falta, trafico == y)[[v]], 1)
 blo <- r$blocos; ctr <- function(q, k) filter(z$contr, g == q, droga == k)
 ```
 
@@ -61,7 +62,7 @@ Esta pesquisa examina se a quantidade e o tipo de droga apreendida estão associ
 
 2. **O tipo de droga pesa?** Depende da quantidade. Com 10 g, não há diferença detectável entre maconha, cocaína e crack. Com 100 g, a chance de condenação por tráfico é `r n1(ctr(100, "cocaina")$or)` vezes maior na cocaína e `r n1(ctr(100, "crack")$or)` vezes maior no crack do que na maconha.
 
-3. **O que mais pesa?** O pedido de desclassificação está associado a menos condenação por tráfico. Flagrante, reincidência ou maus antecedentes e local conhecido de venda estão associados a mais condenação por tráfico, mas parte desse efeito pode refletir a redação da sentença.
+3. **O que mais pesa?** O pedido de desclassificação está associado a menos condenação por tráfico. Local conhecido de venda está associado a mais condenação. Flagrante e antecedentes também aparecem associados, mas o resultado não é confiável: quando se consideram só as sentenças que trazem essas informações, o efeito dos antecedentes praticamente desaparece e o do flagrante fica inconclusivo.
 
 4. **É possível prever o desfecho?** Em parte. Os modelos ordenam bem os casos (AUC de `r n1(mt("Logística", "auc")$v, 2)` na regressão logística e de `r n1(mt(L, "auc")$v, 2)` no LightGBM), mas, de cada 100 casos que o LightGBM aponta como porte, só cerca de `r n1(100 * mt(L, "precisao")$v, 0)` de fato terminaram assim.
 
@@ -188,7 +189,7 @@ m3 |> filter(!termo %in% c("(Intercept)", "ni_maconha", "ni_coc")) |> mutate(s =
 Fonte: elaboração própria.
 
 - **Pedido de desclassificação**, `r g("pedido")`: é a característica mais associada à desclassificação. Não se pode concluir que o pedido a provoca, porque a defesa pode formulá-lo mais nos casos que já parecem porte.
-- **Prisão em flagrante**, `r g("flagrante")`, e **reincidência ou maus antecedentes**, `r g("antecedentes")`: associados a mais condenação por tráfico. São os resultados que pedem mais cautela, porque a informação falta com mais frequência justamente nas desclassificações.
+- **Prisão em flagrante**, `r g("flagrante")`, e **reincidência ou maus antecedentes**, `r g("antecedentes")`: associados a mais condenação por tráfico neste modelo, mas **não devem ser lidos como fatores que pesam na decisão**. A associação depende em boa parte de quais sentenças trazem a informação, como mostra a @sec-informado.
 - **Local conhecido de venda**, `r g("local")`: associado a mais condenação por tráfico.
 - **Droga fracionada, dinheiro, petrechos e denúncia prévia**: sem associação clara, com as demais características constantes. O fracionamento aparece em `r pc(z$media[["fracionada"]])` dos casos, o que deixa pouca variação para medir seu efeito.
 
@@ -204,9 +205,26 @@ Fonte: elaboração própria. Entre parênteses, intervalo de 95%.
 
 As estimativas mudam pouco entre os recortes (@tbl-robustez), inclusive sem as variáveis mais sujeitas à redação da sentença. A correção de Firth leva às mesmas conclusões: `r with(filter(r$firth, termo == "lq_coc"), ic(or, li, ls))` na cocaína e no crack e `r with(filter(r$firth, termo == "lq_maconha"), ic(or, li, ls))` na maconha.
 
+## Antecedentes e flagrante: efeito do fato ou da redação? {#sec-informado}
+
+No modelo, “não informado” conta como “não”. Isso distorce a comparação, porque a informação falta muito mais nas desclassificações: `r fa(0, "antecedentes")` não informam antecedentes, contra `r fa(1, "antecedentes")` das condenações. No flagrante, são `r fa(0, "flagrante")` contra `r fa(1, "flagrante")`. Uma explicação provável, quanto aos antecedentes, é que o juiz os examina ao fixar a pena do tráfico, etapa que não ocorre quando há desclassificação.
+
+```{r}
+#| label: tbl-informado
+#| tbl-cap: "Razões de chances com todas as sentenças e só com as que trazem a informação"
+nn <- function(b) { l <- filter(z$informado, base == b)[1, ]; paste0(n1(l$n, 0), " (", l$porte, ")") }
+tibble(`Característica` = c("Reincidência ou antecedentes", "Prisão em flagrante"), `Todas` = c(inf("todos_ant", "antecedentes"), inf("todos_fl", "flagrante")), `Só informadas` = c(inf("inf_ant", "antecedentes"), inf("inf_fl", "flagrante")), `Casos informados (porte)` = c(nn("inf_ant"), nn("inf_fl"))) |> kable(align = "lrrr")
+```
+
+Fonte: elaboração própria. Entre parênteses, nas razões de chances, intervalo de 95%.
+
+Só com as sentenças que trazem a informação, o efeito dos antecedentes praticamente desaparece (@tbl-informado). O do flagrante fica inconclusivo: apenas `r filter(z$falta, trafico == 0)$sem_flagrante` desclassificações informam que não houve flagrante. A quantidade, ao contrário, mantém o efeito: entre as sentenças com antecedentes informados, as razões de chances são `r inf("inf_ant", "lq_coc")` na cocaína e no crack e `r inf("inf_ant", "lq_maconha")` na maconha.
+
+O problema é conhecido na literatura. Hall e Wright [-@hall2008, p. 96] consideram circular prever o resultado a partir de fatos que refletem a decisão, em vez de gerá-la. A distorção não supõe má-fé: basta que o juiz dê menos ênfase aos fatos contrários ao resultado do que aos favoráveis. Hall [-@hall2023] acrescenta que os fatos narrados na decisão podem ser incompletos, porque são expostos na medida necessária para justificá-la.
+
 ## Condenação ou absolvição
 
-Na comparação entre condenação por tráfico e absolvição (`r r$n[["absolv"]]` casos), a quantidade não mostra associação clara: `r g("lq_coc", r$inf$absolv)` na cocaína e no crack e `r g("lq_maconha", r$inf$absolv)` na maconha. Pesam mais o flagrante, `r g("flagrante", r$inf$absolv)`, e o fracionamento, `r g("fracionada", r$inf$absolv)`. Isso é coerente com a função jurídica de cada elemento: a quantidade informa a destinação da droga, enquanto a absolvição costuma depender da prova da autoria e da validade da prova.
+Na comparação entre condenação por tráfico e absolvição (`r r$n[["absolv"]]` casos), a quantidade não mostra associação clara: `r g("lq_coc", r$inf$absolv)` na cocaína e no crack e `r g("lq_maconha", r$inf$absolv)` na maconha. Têm associação mais forte o flagrante, `r g("flagrante", r$inf$absolv)`, e o fracionamento, `r g("fracionada", r$inf$absolv)`. O resultado do flagrante pede a mesma cautela da @sec-informado. O da quantidade é coerente com sua função jurídica: a quantidade informa a destinação da droga, enquanto a absolvição costuma depender da prova da autoria e da validade da prova.
 
 # É possível prever o desfecho? {#sec-desempenho}
 
@@ -303,7 +321,7 @@ Sozinhos, tipo e quantidade já levam a AUC a `r n1(blo$logistica_m[1], 2)` na r
 
 1. **Anotação sem revisão humana.** As variáveis foram extraídas por um modelo de linguagem. Antes de qualquer uso conclusivo, é preciso conferir a amostra aleatória de 40 julgados que acompanha a base.
 2. **Poucas desclassificações.** São `r r$n[["porte"]]` na análise e `r r$n[["teste_porte"]]` no teste. Os intervalos são largos, e efeitos menores podem ter passado despercebidos.
-3. **A sentença é escrita depois da decisão.** O juiz pode mencionar mais indícios quando condena. As associações com indícios, flagrante e antecedentes podem refletir a fundamentação, e não o fato.
+3. **A sentença é escrita depois da decisão.** O juiz pode mencionar mais indícios quando condena, e os fatos narrados podem refletir a decisão em vez de explicá-la [@hall2008]. Foi o que se verificou com os antecedentes (@sec-informado), e o mesmo pode ocorrer com os indícios de comércio. Pela mesma razão, os modelos classificam decisões já tomadas. Prever de fato exigiria documentos anteriores à sentença, como a denúncia e o auto de prisão [@medvedeva2021].
 4. **Seleção.** A base reúne só casos que chegaram à sentença. O que a polícia registrou desde o início como porte raramente aparece aqui.
 5. **Variáveis ausentes.** Raça, renda e circunstâncias da abordagem, relevantes na literatura, não estão na base.
 6. **Alcance.** Trata-se de um mês, um tribunal e a primeira instância. Os modelos descrevem padrões agregados e não servem para orientar decisões em processos concretos.
